@@ -1,0 +1,9 @@
+lean 22.50 29.00 9.00
+tube main 0 3.40 2.40 6
+box second 6.60 5.80 8.20 9.60
+tie main 8 2 1.50 0.50 7.30 8.40
+track 99
+tube main 0 3.4 2.4 6
+box second 6.6 7.8 8.2 9.6
+tie main 8 2 1.5 4.5 7.3 8.4
+sheet 1-255 -5.5 8 5.5 8

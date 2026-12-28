@@ -1,0 +1,5 @@
+strip 1-255 -10 6 10 6
+strip second 10 6 10 8.7
+strip second 10 8.7 11 8.7
+strip main 11 8.7 11 3.3
+strip main 11 3.3 -11 3.3

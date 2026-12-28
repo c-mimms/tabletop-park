@@ -1,0 +1,20 @@
+tube main 0 3.2 2.2 6
+box second 5.4 4.2 6.8 5.8
+tie main 10.67 2 1.5 3.2 5.6 4.6
+track 40
+box main -4.5 -6 4.5 2.5
+box second 5.4 4.2 6.8 5.8
+tie main 10.67 2 3 2.5 5.6 4.6
+post main -55.25 -13.25 23 -48.75 -6.75 95
+post main 16.75 -25.25 23 23.25 -18.75 95
+track 41
+box main -4.5 -6 4.5 2.5
+box second 5.4 4.2 6.8 5.8
+tie main 10.67 2 3 2.5 5.6 4.6
+post main -55.25 6.75 23 -48.75 13.25 95
+post main 16.75 18.75 23 23.25 25.25 95
+track 99
+tube main 0 3.2 2.2 6
+box second 5.4 4.2 6.8 5.8
+tie main 10.67 2 1.5 3.2 5.6 4.6
+box 1-255 7.5 3 8.5 14.5

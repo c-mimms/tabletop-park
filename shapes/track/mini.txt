@@ -1,0 +1,9 @@
+box second 3.8 7.4 5.4 9.4
+sheet main -4.6 8.4 4.6 8.4
+track 99
+box second 3.8 7.4 5.4 9.4
+sheet 1-255 -3.8 8.4 3.8 8.4
+track 100
+box second 3.8 7.4 5.4 9.4
+sheet 1-255 -3.8 8.4 3.8 8.4
+sheet 1-255 -.1 8.4 .1 14.5

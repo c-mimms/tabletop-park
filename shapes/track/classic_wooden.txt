@@ -1,0 +1,15 @@
+lean 12.00 13.00 13.00
+strip 1-255 4 8 16 8
+strip second 16 8 16 4.50
+strip second 16 6.50 4 10.50
+strip second 4 5.50 4 8
+sheet main 15.30 8 17.30 14
+sheet main 18.30 1 10.30 6.50
+sheet main 0 5 5 5
+track 1 2 3
+strip 1-255 4 8 16 8
+strip second 16 8 16 6.5
+strip second 16 6.5 4 6.5
+strip second 4 6.5 4 8
+sheet main 16.3 1 16.3 6.5
+sheet 1-255 0 6.5 4 6.5

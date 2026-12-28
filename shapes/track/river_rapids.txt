@@ -1,0 +1,5 @@
+strip 1-255 -14.5 14.5 14.5 14.5
+strip main 14.5 14.5 14.5 16.5
+strip main 14.5 16.5 16 16.5
+strip main 16 16.5 16 0
+strip main 16 0 -16 0

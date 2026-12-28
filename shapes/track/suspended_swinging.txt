@@ -1,0 +1,3 @@
+tube main 0 38.3 3.3 8
+box second 5.3 32.4 6.7 34
+tie main 8 2 2 36 6 33.5
