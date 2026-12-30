@@ -63,6 +63,15 @@ has its own signing key, so remove the released app from the headset first. That
 | `tools` | Python tools that compile shapes and fit them to the game's pictures |
 | `setup` | The setup for players, and the script that packs a release |
 
+## Similar efforts
+
+Other people are bringing 3D to these games. This project does not use their code.
+
+- [CS3D Renderer](https://github.com/Vision-Mods/CS3D-Renderer): places the original sprites of OpenRCT2 and OpenLoco in 3D, with VR announced as coming soon.
+- [RCT23D](https://github.com/Fabiusmaia/RCT23D): an experimental 3D rendering mode for OpenRCT2.
+
+I knew about RCT23D when I started. I did not know about CS3D Renderer until I was getting ready to share this.
+
 ## Licence
 
 GNU General Public License, version 3, the same as OpenRCT2. See [LICENSE](LICENSE). RollerCoaster Tycoon belongs to its
