@@ -20,13 +20,28 @@ enum class Swing : uint8_t
 };
 struct Pose
 {
+    static constexpr float kHeight = .8164966f; // how much of the game's height is true
+
     std::array<std::array<float, 3>, 3> rows; // in true lengths
     float swing = 0;                          // degrees, see Lean
     float pivot = 0;
     Swing how = Swing::rolls;
 
     // From the car's own space, where its front is at -x, to the park's directions. Heights are the game's.
-    std::array<float, 3> operator()(float x, float y, float z) const;
+    std::array<float, 3> operator()(float x, float y, float z) const
+    {
+        if (swing != 0)
+        {
+            auto at = swung(x, y, z);
+            x = at[0], y = at[1], z = at[2];
+        }
+        z *= kHeight;
+        auto along = [&](const std::array<float, 3>& row) { return row[0] * x + row[1] * y + row[2] * z; };
+        return { along(rows[0]), along(rows[1]), along(rows[2]) / kHeight };
+    }
+
+private:
+    std::array<float, 3> swung(float x, float y, float z) const;
 };
 // How far the pictures of a ride really lean, in degrees, where the game says 22 and where it says 45. The first wooden
 // coasters lean less than the rest, and so do their cars.

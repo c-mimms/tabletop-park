@@ -265,10 +265,10 @@ void main() {
     vec4 c = texture(atlas, uv, least > 1 ? -1.0 : 0.0);
 #if PASS == 0
     colour = vec4(c.rgb, 1.0);
-#elif PASS == 1
+#elif PASS != 2
     int covered = int(c.a * 4.0 + 0.6);
     if (covered < least) discard;
-    colour = vec4(c.rgb / c.a, 1.0);
+    colour = vec4(c.rgb / c.a, 1.0) * (PASS == 3 ? FAINT : 1.0);
     gl_SampleMask[0] = covered == 1 ? 1 : covered == 2 ? 9 : covered == 3 ? 13 : 15;
 #else
     colour = c;
@@ -278,8 +278,9 @@ void main() {
 static GLuint compile(GLenum kind, const char* code, int pass)
 {
     std::string text = code;
-    char lines[200];
-    snprintf(lines, sizeof lines, "\n#define PASS %d\n#define UV_STEPS %d\n#define ATLAS_SIZE %d\n#define TURN_STEPS %d\n", pass, kUvSteps, kAtlasSize, kTurnSteps);
+    char lines[240];
+    snprintf(lines, sizeof lines, "\n#define PASS %d\n#define UV_STEPS %d\n#define ATLAS_SIZE %d\n#define TURN_STEPS %d\n#define FAINT %.2f\n", pass, kUvSteps, kAtlasSize, kTurnSteps,
+             kFaint);
     auto after = text.find("precision");
     if (after == std::string::npos)
         after = text.find("layout");
@@ -346,6 +347,13 @@ struct Drawn
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(all.size() * 4), all.data(), GL_DYNAMIC_DRAW);
         glBindVertexArray(0);
     }
+    void drop()
+    {
+        glDeleteVertexArrays(1, &array);
+        glDeleteBuffers(1, &vertices);
+        glDeleteBuffers(1, &indices);
+        *this = {};
+    }
     void draw(int pass) const
     {
         if (count[pass] == 0)
@@ -398,6 +406,7 @@ static void takeUpdates(double budget)
         fitted = size, table.fit();
     double end = seconds() + budget;
     static Update newest;
+    static std::vector<std::tuple<size_t, size_t, Drawn>> waiting; // to appear in one go
     bool moved = false;
     for (Update u; seconds() < end && park.take(u);)
     {
@@ -409,7 +418,19 @@ static void takeUpdates(double budget)
                                 GL_RGBA, GL_UNSIGNED_BYTE, u.image.levels[size_t(l)].data());
         }
         else if (u.kind == Update::fixed)
-            chunks[size_t(u.chunk)][size_t(u.rotation + 4 * u.always)].set(u.mesh);
+        {
+            size_t part = size_t(u.rotation + 4 * u.always);
+            if (u.together)
+                waiting.emplace_back(size_t(u.chunk), part, Drawn{}), std::get<2>(waiting.back()).set(u.mesh);
+            else
+                chunks[size_t(u.chunk)][part].set(u.mesh);
+        }
+        else if (u.kind == Update::showTogether)
+        {
+            for (auto& [chunk, part, drawn] : waiting)
+                chunks[chunk][part].drop(), chunks[chunk][part] = drawn;
+            waiting.clear();
+        }
         else
             newest = std::move(u), moved = true;
     }
@@ -491,12 +512,22 @@ static void drawPark(const XrView v[2], bool small)
             glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
             glDepthMask(GL_FALSE);
         }
-        for (auto* d : visible)
-            d->draw(p);
-        glEnable(GL_CULL_FACE);
-        for (auto* d : oneSided)
-            d->draw(p);
-        glDisable(GL_CULL_FACE);
+        auto drawAll = [&] {
+            for (auto* d : visible)
+                d->draw(p);
+            glEnable(GL_CULL_FACE);
+            for (auto* d : oneSided)
+                d->draw(p);
+            glDisable(GL_CULL_FACE);
+        };
+        if (p == PASS_FAINT) // the nearest layer only, or a ride of many parts would add up to a solid one
+        {
+            glDepthMask(GL_TRUE);
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+            drawAll();
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        }
+        drawAll();
     }
     glDepthMask(GL_TRUE);
     glDisable(GL_BLEND);

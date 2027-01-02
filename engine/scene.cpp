@@ -10,6 +10,7 @@
 #include <array>
 #include <climits>
 #include <cmath>
+#include <set>
 #include <openrct2/drawing/Drawing.Sprite.h>
 #include <openrct2/drawing/Drawing.h>
 #include <openrct2/drawing/G1Element.h>
@@ -47,6 +48,7 @@
 #include <openrct2/world/tile_element/TileElement.h>
 #include <openrct2/world/tile_element/TrackElement.h>
 #include <optional>
+#include <set>
 #include <unordered_map>
 
 using namespace OpenRCT2;
@@ -275,6 +277,25 @@ namespace
                    false };
         tile.foldAcross = z.south + z.north != z.west + z.east && z.west == z.east;
         return tile;
+    }
+
+    // The game marks a tile under water on the water too. There the marker is flat, but where the highest corner of the
+    // steepest land comes out of the water.
+    uint8_t slopeShownAt(const SurfaceElement& land, int32_t height)
+    {
+        uint8_t slope = land.getSlope();
+        if (height == land.getBaseZ())
+            return slope;
+        if (height != land.getBaseZ() + kLandHeightStep || !(slope & kTileSlopeDiagonalFlag))
+            return kTileSlopeFlat;
+        switch (slope & kTileSlopeRaisedCornersMask)
+        {
+            case kTileSlopeNCornerDown: return kTileSlopeSCornerUp;
+            case kTileSlopeECornerDown: return kTileSlopeWCornerUp;
+            case kTileSlopeSCornerDown: return kTileSlopeNCornerUp;
+            case kTileSlopeWCornerDown: return kTileSlopeECornerUp;
+        }
+        return kTileSlopeFlat;
     }
 
     // Pixels that a triangle covers from a rotation, less than 0 when seen from below.
@@ -1019,7 +1040,7 @@ namespace
         return nullptr;
     }
 
-    void addCarRig(Scene& scene, const Vehicle& vehicle, const Pose& pose, ImageId image, const Rig& rig, const RigPiece& piece, int moment, bool tinted)
+    void addCarRig(Scene& scene, const Vehicle& vehicle, const Pose& pose, ImageId image, const Rig& rig, const RigPiece& piece, int moment)
     {
         for (auto& part : piece.parts)
             for (auto& place : part.places)
@@ -1043,9 +1064,8 @@ namespace
                     Turned n{ a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x };
                     float light = (n.x * rig.sunX + n.y * rig.sunY + n.z * rig.sunZ) / std::sqrt(n.x * n.x + n.y * n.y + n.z * n.z);
                     Face face{ image.WithIndex(rigPicture(f.texture, std::round(rig.sunSteps * std::max(light, 0.f)))),
-                               tinted ? Surface::transparent : f.cutOut ? Surface::cutOut : Surface::solid, uint8_t(f.corners.size()), first };
+                               f.cutOut ? Surface::cutOut : Surface::solid, uint8_t(f.corners.size()), first };
                     face.what = uint8_t(ViewportInteractionItem::entity);
-                    face.seeThrough = tinted;
                     face.always = true;
                     face.anchorX = float(vehicle.x), face.anchorY = float(vehicle.y);
                     face.tileX = int16_t(vehicle.x / 32), face.tileY = int16_t(vehicle.y / 32);
@@ -1054,11 +1074,22 @@ namespace
             }
     }
 
-    void addCar(Scene& scene, const Car& car)
+    void fade(Scene& scene, size_t firstFace)
     {
-        bool tinted = viewed.has(ViewportFlag::hideVehicles);
+        for (size_t i = firstFace; i < scene.faces.size(); i++)
+        {
+            scene.faces[i].seeThrough = true;
+            if (scene.faces[i].surface != Surface::transparent)
+                scene.faces[i].surface = Surface::faint;
+        }
+    }
+
+    void addCar(Scene& scene, const Car& car, bool cut)
+    {
+        bool tinted = cut || viewed.has(ViewportFlag::hideVehicles);
         if (tinted && viewed.has(ViewportFlag::invisibleVehicles))
             return;
+        size_t firstFace = scene.faces.size();
         auto& vehicle = *car.vehicle;
         Pose pose = poseOf(vehicle, leanOf(car.stance));
         uint32_t frame = car.entry->flags.has(CarEntryFlag::hasVehicleAnimation) ? vehicle.animation_frame : 0;
@@ -1070,7 +1101,7 @@ namespace
             {
                 int moment = 0;
                 if (auto* piece = view == 0 ? rigPieceOf(*rig, name, moment) : nullptr)
-                    addCarRig(scene, vehicle, pose, tinted ? image.WithTransparency(FilterPaletteID::paletteDarken1) : image, *rig, *piece, moment, tinted);
+                    addCarRig(scene, vehicle, pose, image, *rig, *piece, moment);
                 return;
             }
             auto* picture = shapePicture(car.stance, image.GetIndex(), view);
@@ -1078,15 +1109,12 @@ namespace
             auto* g1 = GfxGetG1Element(image);
             if (picture == nullptr || g1 == nullptr)
                 return;
-            if (tinted)
-                image = image.WithTransparency(FilterPaletteID::paletteDarken1);
             for (auto& f : *picture->faces)
             {
-                Surface surface = tinted ? Surface::transparent : f.kind == ShapeFace::solid ? Surface::solid : Surface::cutOut;
+                Surface surface = f.kind == ShapeFace::solid ? Surface::solid : Surface::cutOut;
                 Face face{ image, surface, uint8_t(f.corners.size() / 3),
                            uint32_t(scene.corners.size()) };
                 face.what = uint8_t(ViewportInteractionItem::entity);
-                face.seeThrough = tinted;
                 face.always = true;
                 face.anchorX = float(vehicle.x), face.anchorY = float(vehicle.y);
                 face.tileX = int16_t(vehicle.x / 32), face.tileY = int16_t(vehicle.y / 32);
@@ -1114,6 +1142,8 @@ namespace
             for (uint32_t row = 0; row < 8 && row < car.entry->numSeatingRows && vehicle.num_peeps > row * 2; row++)
                 addPicture(car.riders(view, row), view);
         }
+        if (tinted)
+            fade(scene, firstFace);
     }
 
     void addSprite(Scene& scene, const PaintStruct& ps, ImageId image, ScreenCoordsXY at, float lift, int rotation)
@@ -1282,9 +1312,11 @@ namespace
         {
             bool water = ps.InteractionItem == ViewportInteractionItem::water;
             auto* ground = ps.Element->asSurface();
-            auto tile = water ? slopedTile(ps.MapPos, b.z, 0, rotation)
-                              : slopedTile(ps.MapPos, b.z, ground->getSlope(), rotation);
-            addGround(placer, tile, water || image.IsBlended() ? surface : Surface::solid);
+            bool onWater = !water && b.z != ground->getBaseZ();
+            auto tile = slopedTile(ps.MapPos, b.z + onWater, water ? 0 : slopeShownAt(*ground, b.z), rotation);
+            // Highlights, grid lines and land rights have gaps that show the land.
+            bool overlay = water || image.IsBlended() || image.IsRemap() || image != ps.image_id || onWater;
+            addGround(placer, tile, overlay ? surface : Surface::solid);
         }
         else if (type == TileElementType::path && ps.Element->asPath()->isSloped() && sizeX >= 20 && sizeY >= 20 && sizeZ < 20)
         {
@@ -1330,6 +1362,27 @@ namespace
             placer.onBox(front, surface);
     }
 
+    // The game paints see-through supports as a shade without colours. These are the supports of the tile, to paint
+    // as usual and then make faint.
+    std::set<std::tuple<uint32_t, int, int>> faintSupports;
+
+    std::tuple<uint32_t, int, int> placed(const PaintStruct& ps)
+    {
+        return { ps.image_id.GetIndex(), ps.ScreenPos.x, ps.ScreenPos.y };
+    }
+
+    void noteSupports(const PaintSession& session)
+    {
+        if (session.QuadrantBackIndex == UINT32_MAX)
+            return;
+        const auto shade = ImageId(0).WithTransparency(FilterPaletteID::paletteDarken1);
+        for (uint32_t q = session.QuadrantBackIndex; q <= session.QuadrantFrontIndex; q++)
+            for (auto* head = session.Quadrants[q]; head != nullptr; head = head->NextQuadrantEntry)
+                for (auto* ps = head; ps != nullptr; ps = ps->Children)
+                    if (ps->image_id.WithIndex(0) == shade)
+                        faintSupports.insert(placed(*ps));
+    }
+
     void addAll(Scene& scene, PaintSession& session)
     {
         if (session.QuadrantBackIndex == UINT32_MAX)
@@ -1341,28 +1394,32 @@ namespace
                 if (visible == VisibilityKind::hidden)
                     continue;
                 bool tinted = visible == VisibilityKind::partial;
-                auto shown = [&](ImageId image) { return tinted ? image.WithTransparency(FilterPaletteID::paletteDarken1) : image; };
                 float lift = layer(*head);
                 size_t firstFace = scene.faces.size();
                 for (auto* ps = head; ps != nullptr; ps = ps->Children)
                 {
-                    addSprite(scene, *ps, shown(ps->image_id), ps->ScreenPos, lift, session.CurrentRotation);
+                    size_t firstOfSprite = scene.faces.size();
+                    addSprite(scene, *ps, ps->image_id, ps->ScreenPos, lift, session.CurrentRotation);
+                    if (!faintSupports.empty() && faintSupports.contains(placed(*ps)))
+                        fade(scene, firstOfSprite);
                     lift += .05f;
                     if (ps->Children != nullptr)
                         continue;
                     for (auto* extra = ps->Attached; extra != nullptr; extra = extra->NextEntry, lift += .05f)
                         if (!extra->IsMasked && !isCliffTrim(*ps, extra->image_id))
                             addSprite(
-                                scene, *ps, shown(extra->image_id), ps->ScreenPos + extra->RelativePos, lift, session.CurrentRotation);
+                                scene, *ps, extra->image_id, ps->ScreenPos + extra->RelativePos, lift, session.CurrentRotation);
                 }
                 for (size_t i = firstFace; i < scene.faces.size(); i++)
                 {
                     scene.faces[i].what = uint8_t(head->InteractionItem);
-                    scene.faces[i].seeThrough = tinted
-                        || (head->InteractionItem == ViewportInteractionItem::terrain && scene.faces[i].surface == Surface::transparent);
+                    scene.faces[i].seeThrough = head->InteractionItem == ViewportInteractionItem::terrain
+                        && scene.faces[i].surface == Surface::transparent;
                     scene.faces[i].ghost = head->InteractionItem != ViewportInteractionItem::entity && head->Element != nullptr
                         && head->Element->isGhost();
                 }
+                if (tinted)
+                    fade(scene, firstFace);
             }
     }
 
@@ -1372,17 +1429,33 @@ namespace
         RenderTarget everywhere;
         everywhere.x = everywhere.y = everywhere.cullingX = everywhere.cullingY = -(1 << 20);
         everywhere.width = everywhere.height = everywhere.cullingWidth = everywhere.cullingHeight = 1 << 21;
-        auto* session = PaintSessionAlloc(everywhere, viewed, rotation);
+        auto flags = viewed;
+        faintSupports.clear();
+        if (viewed.has(ViewportFlag::hideSupports) && !viewed.has(ViewportFlag::invisibleSupports))
+        {
+            auto* shaded = PaintSessionAlloc(everywhere, viewed, rotation);
+            paint(*shaded);
+            noteSupports(*shaded);
+            PaintSessionFree(shaded);
+            flags.unset(ViewportFlag::hideSupports);
+        }
+        auto* session = PaintSessionAlloc(everywhere, flags, rotation);
         paint(*session);
         addAll(scene, *session);
         PaintSessionFree(session);
     }
 }
 
+bool isCutAway(int tileX, int tileY, int z)
+{
+    int x = tileX * 32, y = tileY * 32;
+    return viewed.has(ViewportFlag::clipView)
+        && (z > gClipHeight * kCoordsZStep || x < gClipSelectionA.x || x > gClipSelectionB.x || y < gClipSelectionA.y || y > gClipSelectionB.y);
+}
+
 void setView(uint32_t flags)
 {
     viewed.holder = flags;
-    viewed.unset(ViewportFlag::clipView, ViewportFlag::clipViewSeeThrough);
     viewed.set(ViewportFlag::transparentBackground);
     if (viewed.has(ViewportFlag::undergroundInside))
         viewed.set(ViewportFlag::hideBase); // else the game paints a second floor, which would cover what is below
@@ -1413,7 +1486,11 @@ void addEntities(Scene& scene, int tileX, int tileY, int rotation, const float e
         e->orientation = before;
     for (auto [e, before] : turned)
         if (auto car = shapedCar(e))
-            addCar(scene, *car);
+        {
+            bool cut = isCutAway(tileX, tileY, e->z);
+            if (!cut || viewed.has(ViewportFlag::clipViewSeeThrough))
+                addCar(scene, *car, cut);
+        }
 }
 
 SpritePixels spritePixels(uint32_t image)

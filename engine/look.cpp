@@ -13,6 +13,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <openrct2/paint/Paint.h>
 #include <openrct2/Context.h>
 #include <openrct2/GameState.h>
 #include <openrct2/OpenRCT2.h>
@@ -30,6 +31,7 @@
 #include <openrct2/ride/TrainManager.h>
 #include <openrct2/ride/Vehicle.h>
 #include <openrct2/world/Map.h>
+#include <openrct2/world/MapSelection.h>
 #include <openrct2/world/TileElementsView.h>
 #include <openrct2/world/tile_element/LargeSceneryElement.h>
 #include <openrct2/world/tile_element/PathElement.h>
@@ -44,6 +46,27 @@ using namespace OpenRCT2::Drawing;
 static double now()
 {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// The palette's closest colour to a faint layer of OVER on top of UNDER.
+static uint8_t mixed(uint8_t under, uint8_t over)
+{
+    static std::unordered_map<uint32_t, uint8_t> known;
+    auto [found, fresh] = known.try_emplace(uint32_t(under) << 8 | over);
+    if (fresh)
+    {
+        auto &a = gPalette[under], &b = gPalette[over];
+        auto mix = [](int x, int y) { return .65 * x + .35 * y; };
+        double least = 1e9;
+        for (int i = 10; i < 246; i++)
+        {
+            auto& c = gPalette[i];
+            double off = std::pow(c.red - mix(a.red, b.red), 2) + std::pow(c.green - mix(a.green, b.green), 2) + std::pow(c.blue - mix(a.blue, b.blue), 2);
+            if (off < least)
+                least = off, found->second = uint8_t(i);
+        }
+    }
+    return found->second;
 }
 
 static void writePicture(const std::string& path, const std::vector<uint8_t>& pixels, int width, int height)
@@ -130,6 +153,19 @@ int main(int argc, char** argv)
 
     int rotation = int(std::lround(turn / 90)) & 3;
     auto size = getGameState().mapSize;
+    if (const char* corners = getenv("MARK")) // X0 Y0 X1 Y1: the tiles that the game's water tool would mark
+    {
+        sscanf(corners, "%d %d %d %d", &gMapSelectPositionA.x, &gMapSelectPositionA.y, &gMapSelectPositionB.x, &gMapSelectPositionB.y);
+        gMapSelectPositionA = gMapSelectPositionA * 32, gMapSelectPositionB = gMapSelectPositionB * 32;
+        gMapSelectType = getenv("MARK_TYPE") ? MapSelectType(atoi(getenv("MARK_TYPE"))) : MapSelectType::fullWater;
+        gMapSelectFlags.set(MapSelectFlag::enable);
+    }
+    if (const char* cut = getenv("CLIP")) // HEIGHT X0 Y0 X1 Y1: what the cut-away view shows, with view flag 15
+    {
+        int height = 255;
+        sscanf(cut, "%d %d %d %d %d", &height, &gClipSelectionA.x, &gClipSelectionA.y, &gClipSelectionB.x, &gClipSelectionB.y);
+        gClipHeight = uint8_t(height), gClipSelectionA = gClipSelectionA * 32, gClipSelectionB = gClipSelectionB * 32;
+    }
     Scene scene;
     double begin = now();
     double from = (turn + 45) * M_PI / 180;
@@ -169,10 +205,15 @@ int main(int argc, char** argv)
     std::vector<uint8_t> pixels(size_t(width) * height);
     std::vector<float> depth(pixels.size(), -1e9f);
     std::unordered_map<uint32_t, SpritePixels> sprites;
-    for (bool seeThrough : { false, true })
+    std::vector<uint8_t> solid;
+    for (int pass = 0; pass < 3; pass++)
+    {
+        bool seeThrough = pass == 1;
+        if (pass == 2)
+            solid = pixels;
         for (auto& face : scene.faces)
         {
-            if ((face.surface == Surface::transparent) != seeThrough)
+            if (pass != (face.surface == Surface::transparent ? 1 : face.surface == Surface::faint ? 2 : 0))
                 continue;
             std::vector<std::array<double, 5>> at(face.count);
             double x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
@@ -227,10 +268,13 @@ int main(int argc, char** argv)
                         if (index == 0)
                             continue;
                         pixels[i] = seeThrough ? colours[pixels[i]] : colours[index];
+                        if (pass == 2)
+                            pixels[i] = mixed(solid[i], colours[index]);
                         depth[i] = d;
                     }
             }
         }
+    }
     writePicture(out, pixels, width, height);
 
     if (std::fmod(turn, 90) != 0 || elevation != 30 || scale != 1)

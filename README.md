@@ -8,6 +8,49 @@ The game underneath is [OpenRCT2](https://openrct2.io). This project adds the 3D
 **You need your own copies of the games.** Nothing here contains their art, sound or parks. The app reads them from the
 copy you own.
 
+## What it looks like
+
+Recorded on the headset.
+
+**The park at table size**
+
+https://github.com/user-attachments/assets/2aa796b8-2ef1-4484-9340-8537f6ab4c18
+
+<table>
+<tr>
+<td width="50%">
+
+**A wooden coaster up close**
+
+https://github.com/user-attachments/assets/e0b56acf-d91b-4875-a691-0e878f346f70
+
+</td>
+<td width="50%">
+
+**Drawing a path, with the ground hidden**
+
+https://github.com/user-attachments/assets/66bcfe52-0049-4964-b7af-0e3d41f6ba26
+
+</td>
+</tr>
+<tr>
+<td width="50%">
+
+**Building a log flume**
+
+https://github.com/user-attachments/assets/3769cc8e-c019-4662-bec6-777b4fd3b268
+
+</td>
+<td width="50%">
+
+**Down at guest level**
+
+https://github.com/user-attachments/assets/ce5d2a50-53ea-4e85-97fd-8832c788f63c
+
+</td>
+</tr>
+</table>
+
 ## Install
 
 You need a Mac, a USB cable that carries data, and an installed copy of RollerCoaster Tycoon 2. RollerCoaster Tycoon 1 is

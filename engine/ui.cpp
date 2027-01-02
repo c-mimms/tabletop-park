@@ -423,6 +423,7 @@ void Interface::aim(const Pointer& p, const Pick& pick)
         cursorX = flat.x - view->viewPos.x, cursorY = flat.y - view->viewPos.y;
     // Things in front of the tile in the game's view would otherwise take the click.
     viewBefore = view->flags.holder;
+    clipBefore = { gClipHeight, gClipSelectionA, gClipSelectionB };
     if ((p.right || before.right) && now.what != int(ViewportInteractionItem::entity))
         view->flags.set(ViewportFlag::hideGuests, ViewportFlag::hideStaff, ViewportFlag::hideVehicles);
     view->flags.set(ViewportFlag::clipView);
@@ -529,8 +530,14 @@ void Interface::use(const Pointer& p, const Pick& pick)
     if (main != nullptr && WindowGetMain() == main && main->viewport != nullptr)
     {
         if (p.over == Pointer::park && last.found)
+        {
             main->viewport->flags.holder = viewBefore;
-        main->viewport->flags.unset(ViewportFlag::clipView);
+            CoordsXY tile{ last.tileX * 32, last.tileY * 32 };
+            if (gClipSelectionA == tile && gClipSelectionB == tile) // else the cut-away window's own tool has just set them
+                std::tie(gClipHeight, gClipSelectionA, gClipSelectionB) = clipBefore;
+            else
+                gClipHeight = std::get<0>(clipBefore);
+        }
         if (aside)
             main->viewport->pos.x += 2 * kAway;
     }

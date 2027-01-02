@@ -32,6 +32,7 @@ enum
     PASS_SOLID,
     PASS_CUT_OUT,
     PASS_TRANSPARENT,
+    PASS_FAINT,
     PASSES
 };
 
@@ -40,6 +41,8 @@ struct Mesh
     std::vector<Vertex> vertices;
     std::array<std::vector<uint32_t>, PASSES> triangles;
 };
+
+constexpr float kFaint = .35f; // how much a see-through ride or tree covers what is behind
 
 // A square of the atlas, each level half the size of the one before. Colours are sRGB, already multiplied by alpha.
 struct Picture
@@ -54,10 +57,12 @@ struct Update
     {
         picture,
         fixed,
-        moving
+        moving,
+        showTogether // the fixed ones since the last time that were marked so
     } kind;
     int chunk = 0, rotation = 0;
     bool always = false; // the part that shows from everywhere, sent apart because it seldom changes
+    bool together = false; // kept back until showTogether
     Picture image;
     Mesh mesh;
 };

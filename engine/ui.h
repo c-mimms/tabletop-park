@@ -6,7 +6,9 @@
 #include <cstdint>
 #include <functional>
 #include <memory>
+#include <openrct2/world/Location.hpp>
 #include <string>
+#include <tuple>
 #include <vector>
 
 namespace OpenRCT2
@@ -128,4 +130,5 @@ private:
     bool far = false; // the park is heard from far away
     int cursorX = 0, cursorY = 0;
     uint32_t viewBefore = 0; // the view options, while a click is worked out
+    std::tuple<uint8_t, CoordsXY, CoordsXY> clipBefore; // and the edges of the cut-away view
 };

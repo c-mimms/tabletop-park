@@ -12,6 +12,8 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <set>
 #include <openrct2/Context.h>
 #include <openrct2/Date.h>
 #include <openrct2/Game.h>
@@ -24,7 +26,9 @@
 #include <openrct2/entity/EntityList.h>
 #include <openrct2/entity/Guest.h>
 #include <openrct2/entity/Staff.h>
+#include <openrct2/paint/Paint.h>
 #include <openrct2/ride/Vehicle.h>
+#include <openrct2/world/MapSelection.h>
 #include <openrct2/world/Map.h>
 #include <openrct2/world/tile_element/Slope.h>
 #include <openrct2/world/tile_element/SurfaceElement.h>
@@ -151,12 +155,18 @@ struct LivePark::Book
     LivePark& park;
     std::unordered_map<Key, Place, Hash> places;
     std::vector<Shelf> shelves;
+    struct Found
+    {
+        Key key{};
+        Place place;
+    };
+    std::vector<Found> latest = std::vector<Found>(4096); // spares most of the slow searches in PLACES
     int layers = 0, top = kAtlasSize;
     bool full = false;
 
     void startAgain()
     {
-        places.clear(), shelves.clear();
+        places.clear(), shelves.clear(), std::fill(latest.begin(), latest.end(), Found{});
         layers = 0, top = kAtlasSize, full = false;
     }
 
@@ -277,9 +287,14 @@ struct LivePark::Book
 
     Place find(ImageId image, Surface surface)
     {
+        if (surface == Surface::faint)
+            surface = Surface::cutOut; // the same picture, drawn another way
         Key key{ std::bit_cast<uint64_t>(image), surface };
+        auto& quick = latest[(Hash{}(key) >> 24) % latest.size()];
+        if (quick.place.layer >= 0 && quick.key == key)
+            return quick.place;
         if (auto found = places.find(key); found != places.end())
-            return found->second;
+            return quick = { key, found->second }, found->second;
         auto sprite = spritePixels(image.GetIndex());
         int width = roundUp(sprite.width + 2 * kGutter), height = roundUp(sprite.height + 2 * kGutter);
         if (width > kAtlasSize || height > kAtlasSize)
@@ -315,6 +330,8 @@ struct LivePark::Book
     Mesh mesh(const Scene& scene, int rotation, bool always)
     {
         Mesh out;
+        if (rotation < 0)
+            out.vertices.reserve(scene.corners.size());
         for (auto& face : scene.faces)
         {
             if (rotation >= 0 && face.always != always)
@@ -326,7 +343,7 @@ struct LivePark::Book
             for (int i = 0; i < face.count; i++)
             {
                 auto& c = scene.corners[face.first + i];
-                auto fixed = [](float origin, float at) { return uint16_t(std::lround((origin + at) * kUvSteps)); };
+                auto fixed = [](float origin, float at) { return uint16_t(int((origin + at) * kUvSteps + .5f)); };
                 auto turning = [](float at) { return int16_t(std::lround(std::clamp(at, -500.f, 500.f) * kTurnSteps)); };
                 Vertex v{ c.x, c.y, c.z, fixed(place.x, c.u), fixed(place.y, c.v), uint16_t(place.layer),
                           uint16_t(face.always || rotation < 0 ? 0 : 1 + rotation) };
@@ -349,7 +366,7 @@ struct LivePark::Book
         Place light = plain(closest(112, 82, 52)), dark = plain(closest(84, 60, 38));
         auto side = [&](int tileX, int tileY, int ax, int ay, int bx, int by, Place colour) {
             auto* land = MapGetSurfaceElementAt(TileCoordsXY{ tileX, tileY });
-            if (land == nullptr)
+            if (land == nullptr || isCutAway(tileX, tileY, land->getBaseZ()))
                 return;
             auto z = GetSlopeCornerHeights(land->getBaseZ(), land->getSlope());
             auto height = [&](int cx, int cy) { return float(cx ? (cy ? z.north : z.east) : (cy ? z.west : z.south)); };
@@ -612,10 +629,17 @@ void LivePark::live()
     };
 
     uint64_t cutSent = 0;
-    ViewportFlags view{};
+    struct View
+    {
+        uint32_t flags = 0;
+        int height = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0; // of the cut-away view
+        bool operator==(const View&) const = default;
+    } view;
     auto cutSides = [&] {
         Update cut{ Update::fixed, count, 0 };
-        if (!view.hasAny(ViewportFlag::undergroundInside, ViewportFlag::hideBase))
+        ViewportFlags flags;
+        flags.holder = view.flags;
+        if (!flags.hasAny(ViewportFlag::undergroundInside, ViewportFlag::hideBase))
             cut.mesh = book.sides(r, ground);
         uint64_t hash = 1469598103934665603ull;
         for (auto& v : cut.mesh.vertices)
@@ -624,10 +648,12 @@ void LivePark::live()
         if (hash != cutSent)
             cutSent = hash, post(std::move(cut));
     };
-    auto everything = [&] {
+    auto everything = [&](bool together) { // to change in one go, or else from nothing
         for (auto& chunk : sent)
-            chunk.fill(0);
-        cutSent = 0;
+            if (!together)
+                chunk.fill(0);
+        if (!together)
+            cutSent = 0;
         holding = true;
         cutSides();
         for (int c = 0; c < count; c++)
@@ -636,10 +662,12 @@ void LivePark::live()
         holding = false;
         book.sendRows();
         for (auto& u : held)
-            send(std::move(u));
+            u.together = together, send(std::move(u));
         held.clear();
+        if (together)
+            send({ Update::showTogether });
     };
-    everything();
+    everything(false);
     ready = true;
 
     Interface game;
@@ -651,7 +679,10 @@ void LivePark::live()
     };
     Pointer pointer;
     std::deque<Pointer> asked;
-    std::array<int, 3> touched{ -1, -1, -1 }; // the chunks that the pointer was over last
+    int pointed = -1;                 // the chunk under the pointer
+    std::map<int, int> stale;         // chunks that the pointer or a highlight left or came to, and how often to refresh each
+    std::set<int> marked;             // chunks under the game's highlight
+    constexpr int kTimesStale = 2;
     uint32_t lastTicks = getGameState().currentTicks;
     auto lastSize = getGameState().mapSize;
     int count40 = 0;
@@ -715,6 +746,37 @@ void LivePark::live()
         game.tick();
         GetContext()->GetBackgroundWorker().dispatchCompleted();
     };
+    struct Selection
+    {
+        int flags = 0, type = 0, x0 = 0, y0 = 0, x1 = 0, y1 = 0;
+        std::vector<CoordsXY> tiles;
+        bool operator==(const Selection&) const = default;
+    } selection;
+    auto noteMarked = [&] {
+        Selection now{ gMapSelectFlags.holder,  int(gMapSelectType),     gMapSelectPositionA.x, gMapSelectPositionA.y,
+                       gMapSelectPositionB.x, gMapSelectPositionB.y, MapSelection::getSelectedTiles() };
+        if (now == selection)
+            return;
+        selection = std::move(now);
+        for (int c : marked)
+            stale[c] = kTimesStale;
+        marked.clear();
+        auto chunkOf = [&](int x, int y) { return (y - r.y) / kChunk * side + (x - r.x) / kChunk; };
+        auto within = [&](int x, int y) { return x >= r.x && y >= r.y && x < endX && y < endY; };
+        if (gMapSelectFlags.has(MapSelectFlag::enable))
+            for (int c = 0; c < count; c++)
+            {
+                int x = r.x + c % side * kChunk, y = r.y + c / side * kChunk;
+                if (x * 32 <= selection.x1 && (x + kChunk) * 32 > selection.x0 && y * 32 <= selection.y1 && (y + kChunk) * 32 > selection.y0)
+                    marked.insert(c);
+            }
+        if (gMapSelectFlags.has(MapSelectFlag::enableConstruct))
+            for (auto& tile : selection.tiles)
+                if (within(tile.x / 32, tile.y / 32))
+                    marked.insert(chunkOf(tile.x / 32, tile.y / 32));
+        for (int c : marked)
+            stale[c] = kTimesStale;
+    };
     std::vector<MenuRow> menuNow;
     auto windows = [&] {
         if (closeWindows.exchange(false))
@@ -732,8 +794,13 @@ void LivePark::live()
         auto& hit = game.hit();
         hitDistance = pointer.over == Pointer::park && hit.found ? hit.distance : -1;
         if (hit.found)
-            if (int c = (hit.tileY - r.y) / kChunk * side + (hit.tileX - r.x) / kChunk; c != touched[0])
-                touched = { c, touched[0], touched[1] };
+            if (int c = (hit.tileY - r.y) / kChunk * side + (hit.tileX - r.x) / kChunk; c != pointed)
+            {
+                if (pointed >= 0)
+                    stale[pointed] = kTimesStale;
+                pointed = c;
+            }
+        noteMarked();
         auto now = game.draw(count40, menuNow);
         std::lock_guard hold(pointing);
         shown = std::move(now);
@@ -747,6 +814,8 @@ void LivePark::live()
 
     auto next = Clock::now();
     bool played = false;
+    int lastStale = -1;
+    constexpr double kBusy = 20; // milliseconds of a tick's 25 after which the park is not refreshed any further
     for (int turn = 0; !ending;)
     {
         if (!running)
@@ -780,11 +849,14 @@ void LivePark::live()
             gLegacyScene = LegacyScene::playing;
             game.open();
         }
-        if (view.holder != game.view())
+        bool newView = false;
+        if (View now{ game.view(), gClipHeight, gClipSelectionA.x, gClipSelectionA.y, gClipSelectionB.x, gClipSelectionB.y }; now != view)
         {
-            view.holder = game.view();
-            setView(view.holder);
-            cutSides();
+            ViewportFlags flags;
+            flags.holder = now.flags;
+            newView = now.flags != view.flags || flags.has(ViewportFlag::clipView);
+            view = now;
+            setView(view.flags);
         }
         if (anotherPark())
         {
@@ -794,8 +866,7 @@ void LivePark::live()
             printf("another park: %d by %d tiles\n", lastSize.x, lastSize.y);
             centreOnEntrance();
             measure();
-            cutSides();
-            everything();
+            everything(false);
         }
         else if (int x, y; game.sentTo(x, y))
         {
@@ -805,12 +876,11 @@ void LivePark::live()
             if (where().x != before.x || where().y != before.y)
             {
                 measure();
-                cutSides();
-                for (int c = 0; c < count; c++)
-                    for (int rotation = 0; rotation < 4 && !ending; rotation++)
-                        refresh(c, rotation);
+                everything(true);
             }
         }
+        else if (newView)
+            everything(true);
         else if (count40++ % 40 == 0)
             measure(), cutSides();
         if (count40 == 400)
@@ -825,10 +895,24 @@ void LivePark::live()
 
         from = Clock::now();
         int changed = 0;
-        for (int c : touched)
-            if (c >= 0 && c < count)
-                for (int rotation = 0; rotation < 4; rotation++)
-                    changed += refresh(c, rotation);
+        auto whole = [&](int c) {
+            for (int rotation = 0; rotation < 4; rotation++)
+                changed += refresh(c, rotation);
+        };
+        if (pointed >= 0 && pointed < count)
+            whole(pointed);
+        // At least one a tick, and the rest as far as there is time. The last one done waits behind the others.
+        for (bool first = true; !stale.empty() && (first || since(begin) < kBusy); first = false)
+        {
+            auto one = stale.upper_bound(lastStale);
+            if (one == stale.end())
+                one = stale.begin();
+            lastStale = one->first;
+            if (lastStale != pointed && lastStale < count)
+                whole(lastStale);
+            if (--one->second == 0)
+                stale.erase(one);
+        }
         bool sentSecond = !twice;
         double secondTime = 0;
         auto second = [&] {
@@ -840,7 +924,7 @@ void LivePark::live()
             sentSecond = true;
         };
         // Rides move in the rotations that show. The rest of what they hold changes seldom, so it takes its turn on every fourth round.
-        for (int done = 0; done < count * 4 && since(begin) < 18; done++, turn = (turn + 1) % (count * 16))
+        for (int done = 0; done < count * 4 && (done < 2 || since(begin) < kBusy); done++, turn = (turn + 1) % (count * 16))
         {
             int c = turn / 4 % count, rotation = turn % 4;
             if (rotationsOf(c) >> rotation & 1 || turn / (count * 4) == rotation)
@@ -854,7 +938,7 @@ void LivePark::live()
         if (book.full)
         {
             book.startAgain();
-            everything();
+            everything(false);
             std::lock_guard hold(lock);
             times.restarts++;
         }

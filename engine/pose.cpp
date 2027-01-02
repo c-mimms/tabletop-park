@@ -8,7 +8,7 @@ using namespace OpenRCT2;
 namespace
 {
     using Turn = std::array<std::array<float, 3>, 3>;
-    constexpr float kTrueHeight = .8164966f;
+    constexpr float kTrueHeight = Pose::kHeight;
 
     Turn operator*(const Turn& a, const Turn& b)
     {
@@ -123,7 +123,7 @@ float Lean::left(VehicleRoll roll) const
     }
 }
 
-std::array<float, 3> Pose::operator()(float x, float y, float z) const
+std::array<float, 3> Pose::swung(float x, float y, float z) const
 {
     z *= kTrueHeight;
     float high = z - pivot * kTrueHeight;
@@ -139,8 +139,7 @@ std::array<float, 3> Pose::operator()(float x, float y, float z) const
         z += high * (c - 1) - y * s;
         y = y * c + high * s;
     }
-    auto along = [&](const std::array<float, 3>& row) { return row[0] * x + row[1] * y + row[2] * z; };
-    return { along(rows[0]), along(rows[1]), along(rows[2]) / kTrueHeight };
+    return { x, y, z / kTrueHeight };
 }
 
 Pose poseOf(const Vehicle& car, const Lean& lean)

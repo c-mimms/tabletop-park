@@ -20,6 +20,7 @@ enum class Surface : uint8_t
     solid,       // terrain: gaps in the sprite are filled in
     cutOut,      // transparent pixels show what is behind
     transparent, // tints what is behind
+    faint,       // made see-through by a view option: a thin layer of its own colours
 };
 
 struct Face
@@ -30,7 +31,7 @@ struct Face
     uint32_t first;
     uint8_t what = 0; // the game's ViewportInteractionItem
     bool ghost = false; // a piece being placed
-    bool seeThrough = false; // tinted by a view option: the pointer goes through it
+    bool seeThrough = false; // faint by a view option: the pointer goes through it
     bool always = false; // the same from everywhere and one-sided. Others belong to one rotation.
     bool turns = false; // stands upright on its anchor and turns to the viewer
     float anchorX = 0, anchorY = 0;
@@ -48,8 +49,9 @@ struct Scene
     }
 };
 
-// The game's ViewportFlags: which kinds of things are hidden, or drawn as a tint.
+// The game's ViewportFlags: which kinds of things are hidden, or drawn faintly.
 void setView(uint32_t flags);
+bool isCutAway(int tileX, int tileY, int z); // by the cut-away view
 
 // Add what one tile looks like from a rotation: its fixed elements, or the guests, staff and vehicles on it.
 // Ground, walls and roofs that "always" show come from just one of the four rotations, so call it for all of them.
